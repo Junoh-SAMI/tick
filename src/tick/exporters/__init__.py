@@ -11,7 +11,16 @@ from tick.exporters.databricks_export import (
     render_lakeflow_pipeline_py,
     render_unity_catalog_ddl,
 )
-from tick.exporters.dbt_export import export_dbt_project, render_dbt_sources_yaml
+from tick.exporters.dbt_export import (
+    export_dbt_project,
+    render_dbt_gold_models_yml,
+    render_dbt_macros_sql,
+    render_dbt_packages_yml,
+    render_dbt_profiles_yml,
+    render_dbt_project_yml,
+    render_dbt_silver_models_yml,
+    render_dbt_sources_yaml,
+)
 from tick.exporters.deploy_export import (
     render_databricks_bundle_yml,
     render_lakeview_dashboard_json,
@@ -62,6 +71,12 @@ __all__ = [
     "render_diff_markdown",
     "export_dbt_project",
     "render_dbt_sources_yaml",
+    "render_dbt_project_yml",
+    "render_dbt_profiles_yml",
+    "render_dbt_packages_yml",
+    "render_dbt_macros_sql",
+    "render_dbt_silver_models_yml",
+    "render_dbt_gold_models_yml",
     "export_databricks_bundle",
     "render_unity_catalog_ddl",
     "render_lakeflow_pipeline_py",

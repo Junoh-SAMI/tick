@@ -710,7 +710,7 @@ def test_round2_bug12_dbt_dangling_fk_quotes_and_staging_collision(tmp_path):
     out_dir = tmp_path / "dbt_out"
     export_dbt_project(res, out_dir)
 
-    parsed_yaml = yaml.safe_load((out_dir / "sources.yml").read_text(encoding="utf-8"))
+    parsed_yaml = yaml.safe_load((out_dir / "models" / "staging" / "sources.yml").read_text(encoding="utf-8"))
     items_entry = next(
         t for t in parsed_yaml["sources"][0]["tables"] if t["name"] == "plant's_items"
     )
@@ -719,12 +719,12 @@ def test_round2_bug12_dbt_dangling_fk_quotes_and_staging_collision(tmp_path):
     assert "data_tests" not in cols["missing_id"]
 
     # Both colliding staging models exist without overwriting each other
-    staging_files = sorted(p.name for p in (out_dir / "staging").glob("*.sql"))
+    staging_files = sorted(p.name for p in (out_dir / "models" / "staging").glob("*.sql"))
     assert "stg_main__work_orders.sql" in staging_files
     assert "stg_main__work_orders_2.sql" in staging_files
 
     # Single quote escaped in Jinja source() call
-    items_sql = (out_dir / "staging" / "stg_main__plant_s_items.sql").read_text(encoding="utf-8")
+    items_sql = (out_dir / "models" / "staging" / "stg_main__plant_s_items.sql").read_text(encoding="utf-8")
     assert "source('test_db', 'plant\\'s_items')" in items_sql
 
 

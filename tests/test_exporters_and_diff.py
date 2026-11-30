@@ -39,17 +39,22 @@ def test_all_exporters(tmp_path):
     assert "Ingestion Blueprint" in md_text
     assert "v_customer_ltv" in md_text
 
-    # dbt scaffolding
-    dbt_files = export_dbt_project(result, tmp_path / "out" / "dbt")
-    sources_yml = yaml.safe_load((tmp_path / "out" / "dbt" / "sources.yml").read_text(encoding="utf-8"))
+    # Full dbt project scaffolding
+    dbt_root = tmp_path / "out" / "dbt"
+    dbt_files = export_dbt_project(result, dbt_root)
+    assert (dbt_root / "dbt_project.yml").exists()
+    assert (dbt_root / "profiles.yml.example").exists()
+    assert (dbt_root / "packages.yml").exists()
+    assert (dbt_root / "macros" / "tick_platform_macros.sql").exists()
+    sources_yml = yaml.safe_load((dbt_root / "models" / "staging" / "sources.yml").read_text(encoding="utf-8"))
     assert sources_yml["version"] == 2
     assert len(sources_yml["sources"]) == 1
     src_tables = {t["name"]: t for t in sources_yml["sources"][0]["tables"]}
     assert "customers" in src_tables
     assert src_tables["customers"]["loaded_at_field"] == "updated_at"
-    # Staging SQL files generated for all 7 base tables
-    assert len(dbt_files) == 1 + 7
-    stg_sql = (tmp_path / "out" / "dbt" / "staging" / "stg_main__customers.sql").read_text(encoding="utf-8")
+    # Staging + Silver + Gold + manifests generated for all 7 base tables
+    assert len(dbt_files) >= 1 + 7 + 7
+    stg_sql = (dbt_root / "models" / "staging" / "stg_main__customers.sql").read_text(encoding="utf-8")
     assert "{{ source(" in stg_sql
     assert "-- PII:" in stg_sql
 
@@ -128,7 +133,8 @@ def test_cli_commands_end_to_end(tmp_path):
     assert (out_dir / "report.html").exists()
     assert (out_dir / "report.md").exists()
     assert (out_dir / "snapshot.json").exists()
-    assert (out_dir / "dbt" / "sources.yml").exists()
+    assert (out_dir / "dbt" / "dbt_project.yml").exists()
+    assert (out_dir / "dbt" / "models" / "staging" / "sources.yml").exists()
 
     # diff same snapshot -> exit 0 with --fail-on-breaking
     snap = out_dir / "snapshot.json"

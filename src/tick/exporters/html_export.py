@@ -11,7 +11,7 @@ from tick.exporters.databricks_export import (
     render_lakeflow_pipeline_py,
     render_unity_catalog_ddl,
 )
-from tick.exporters.dbt_export import render_dbt_sources_yaml
+from tick.exporters.dbt_export import render_dbt_project_yml, render_dbt_sources_yaml
 from tick.exporters.deploy_export import (
     render_databricks_bundle_yml,
     render_snowflake_streamlit_app,
@@ -450,6 +450,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
           <button class="btn code-tab" data-code="sf_cortex">Snowflake Cortex Analyst</button>
           <button class="btn code-tab file-only-tab" data-code="sf_fi">Snowflake File Ingest</button>
           <button class="btn code-tab" data-code="sf_sis">Snowflake Streamlit App</button>
+          <button class="btn code-tab" data-code="dbt_proj">dbt_project.yml</button>
           <button class="btn code-tab" data-code="dbt_yaml">dbt sources.yml</button>
         </div>
         <div style="display:flex;gap:8px;">
@@ -482,6 +483,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     sf_cortex: payload.sf_cortex,
     sf_fi: payload.sf_fi,
     sf_sis: payload.sf_sis,
+    dbt_proj: payload.dbt_proj,
     dbt_yaml: payload.dbt_yaml
   };
   const codeFilenames = {
@@ -499,6 +501,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     sf_cortex: "cortex_analyst_semantic_model.yml",
     sf_fi: "snowflake_file_ingest.sql",
     sf_sis: "streamlit_app.py",
+    dbt_proj: "dbt_project.yml",
     dbt_yaml: "sources.yml"
   };
   const ov = data.overview;
@@ -1533,6 +1536,7 @@ def render_html_report(result: DiscoveryResult) -> str:
     payload = {
         "result": result.model_dump(mode="json"),
         "has_file_sources": file_mode,
+        "dbt_proj": render_dbt_project_yml(result),
         "dbt_yaml": render_dbt_sources_yaml(result),
         "uc_ddl": render_unity_catalog_ddl(result),
         "lakeflow_py": render_lakeflow_pipeline_py(result),

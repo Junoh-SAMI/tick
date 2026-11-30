@@ -15,7 +15,7 @@ flowchart LR
     INT --> DBX["Databricks Bundle\nUC DDL · Lakeflow DLT · Metric Views · Genie"]
     INT --> SF["Snowflake Bundle\nDDL · Dynamic Tables · DMFs · Cortex Analyst"]
     INT --> CTR["Data Contracts\nDatabricks DQX · ODCS v3.0"]
-    INT --> DBT["dbt & Docs\nsources.yml · Staging SQL · Markdown"]
+    INT --> DBT["Full dbt Project\ndbt_project.yml · Macros · Staging · Incremental Silver · Gold BOM"]
 ```
 
 ---
@@ -54,6 +54,11 @@ flowchart LR
   - `snowflake_dynamic_tables.sql`: Bronze → Silver **Snowflake Dynamic Tables** (`TARGET_LAG`, `WAREHOUSE`, native `TRY_TO_TIMESTAMP_NTZ` / `DATEADD` legacy date parsing, OT quality `WHERE` filters, and `QUALIFY ROW_NUMBER()` deduplication).
   - `snowflake_dmf.sql`: **Snowflake Data Metric Functions (DMFs)** (`SNOWFLAKE.CORE.ROW_COUNT`, `DUPLICATE_COUNT`, `NULL_COUNT`, `FRESHNESS`, plus custom `BAD_OPC_QUALITY_COUNT` for numeric OPC Classic sensors).
   - `snowflake_sizing.md`: Openflow / Snowpipe Streaming / COPY INTO connector plan, Dynamic Table lag, clustering advisory, and Virtual Warehouse sizing.
+- **Full Runnable dbt Project Generator (`--dbt-dir`, also bundled in `dbt/`)**:
+  - `dbt_project.yml`, env-var-safe `profiles.yml.example` (`dbt-databricks`, `dbt-snowflake`, and offline `dev_duckdb`), `packages.yml` (`dbt_utils`), and `macros/tick_platform_macros.sql` (cross-platform legacy ERP date/time parsers & recursive hierarchy array helpers for Databricks, Snowflake, DuckDB & PostgreSQL).
+  - **Bronze → Staging (`models/staging/`)**: `sources.yml` (freshness, quoting, PII meta, FK tests) + adapter-portable `stg_*` renaming views.
+  - **Incremental Silver (`models/silver/`)**: `slv_*` models with `materialized='incremental'`, `unique_key`, `is_incremental()` watermark predicates, `ROW_NUMBER() ... NULLS LAST` dedup, legacy ERP date stitching, OT sensor quality filtering, Liquid Clustering / Snowflake clustering keys, and `_slv_models.yml` tests (`unique`, `not_null`, `dbt_utils.unique_combination_of_columns`, `relationships`, safe `accepted_values`).
+  - **Gold Analytics (`models/gold/`)**: Recursive BOM/hierarchy explosion models (`gold_*_exploded.sql`), OT telemetry hourly/daily rollups (`gold_*_hourly.sql`), and fan-out-safe star-schema enriched fact marts (`fct_*.sql`).
 - **Data Contract Exporter (`--contracts-dir`)**:
   - `dqx_checks.yml`: **Databricks Labs DQX** quality checks (`is_unique`, `is_not_null`, `is_in_list`, `is_in_range`, OT quality checks) with sensitive values excluded.
   - `data_contract.odcs.yml`: **Open Data Contract Standard (ODCS v3.0.0)** YAML targeting Databricks, Snowflake, or both.
@@ -171,7 +176,9 @@ tick discover ./lake_drop --out-dir ./lake-discovery
 | `snowflake/snowflake_sizing.md` | Snowflake connector, Dynamic Table lag, clustering advisory, and Virtual Warehouse sizing plan |
 | `contracts/dqx_checks.yml` | Databricks Labs DQX data quality rules YAML |
 | `contracts/data_contract.odcs.yml` | Open Data Contract Standard (ODCS v3.0.0) YAML contract |
-| `dbt/sources.yml` + `dbt/staging/*.sql` | dbt v2 sources with freshness/tests and clean staging SQL models |
+| `dbt/dbt_project.yml` + `profiles.yml.example` + `packages.yml` | Runnable dbt Core / dbt Cloud project manifests & env-var-safe Databricks/Snowflake/DuckDB profiles |
+| `dbt/macros/tick_platform_macros.sql` | Cross-platform dbt macros for legacy ERP date parsing & recursive BOM/hierarchy arrays |
+| `dbt/models/staging/` + `silver/` + `gold/` | Staging views (`sources.yml`), incremental Silver models (`_slv_models.yml` tests), Gold BOM/OT/fact marts |
 
 ---
 

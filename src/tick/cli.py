@@ -290,7 +290,11 @@ def discover(
     html_out: Optional[Path] = typer.Option(None, "--html", help="Write standalone interactive HTML report."),
     md_out: Optional[Path] = typer.Option(None, "--md", help="Write Markdown data dictionary & Mermaid diagrams."),
     json_out: Optional[Path] = typer.Option(None, "--json", help="Write discovery snapshot JSON."),
-    dbt_dir: Optional[Path] = typer.Option(None, "--dbt-dir", help="Write dbt sources.yml and staging SQL models."),
+    dbt_dir: Optional[Path] = typer.Option(
+        None,
+        "--dbt-dir",
+        help="Write runnable dbt project (dbt_project.yml, profiles.yml.example, macros, staging, incremental Silver & Gold models).",
+    ),
     databricks_dir: Optional[Path] = typer.Option(
         None, "--databricks-dir", help="Write Unity Catalog DDL, Lakeflow DLT pipeline, and sizing guide."
     ),
@@ -416,7 +420,7 @@ def discover(
         written.append(("Markdown", export_markdown(result, out_dir / "report.md")))
         written.append(("JSON snapshot", export_json(result, out_dir / "snapshot.json")))
         dbt_files = export_dbt_project(result, out_dir / "dbt")
-        written.append((f"dbt scaffolding ({len(dbt_files)} files)", out_dir / "dbt"))
+        written.append((f"dbt project ({len(dbt_files)} files)", out_dir / "dbt"))
         if target_platform in {"databricks", "both"}:
             dbx_files = export_databricks_bundle(result, out_dir / "databricks")
             written.append((f"Databricks bundle ({len(dbx_files)} files)", out_dir / "databricks"))
@@ -434,7 +438,7 @@ def discover(
         written.append(("JSON snapshot", export_json(result, json_out)))
     if dbt_dir is not None:
         dbt_files = export_dbt_project(result, dbt_dir)
-        written.append((f"dbt scaffolding ({len(dbt_files)} files)", dbt_dir))
+        written.append((f"dbt project ({len(dbt_files)} files)", dbt_dir))
     if databricks_dir is not None:
         dbx_files = export_databricks_bundle(result, databricks_dir)
         written.append((f"Databricks bundle ({len(dbx_files)} files)", databricks_dir))

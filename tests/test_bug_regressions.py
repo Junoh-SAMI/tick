@@ -166,10 +166,10 @@ def test_regression_5_duplicate_sanitized_column_and_table_names(tmp_path):
 
     dbt_dir = tmp_path / "dbt"
     export_dbt_project(res, dbt_dir)
-    stg_sql = (dbt_dir / "staging" / "stg_main__colliding_cols.sql").read_text(encoding="utf-8")
-    assert "as order," in stg_sql
-    assert "as order_2," in stg_sql
-    assert "as c_1st_shift" in stg_sql
+    stg_sql = (dbt_dir / "models" / "staging" / "stg_main__colliding_cols.sql").read_text(encoding="utf-8")
+    assert "adapter.quote('Order #') }} as {{ adapter.quote('order') }}," in stg_sql
+    assert "adapter.quote('Order!') }} as order_2," in stg_sql
+    assert "adapter.quote('1st_shift') }} as c_1st_shift" in stg_sql
 
     # Multi-schema table name deduplication
     t1 = TableInfo(schema_name="erp", name="orders", full_name="erp.orders")

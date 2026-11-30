@@ -609,8 +609,8 @@ def test_exporters_snowflake_databricks_dbt_odcs_harmonize_diff_html_and_cli(tmp
     assert len(set(src_names)) == 2  # No duplicate source names!
     dbt_dir = tmp_path / "dbt_out"
     export_dbt_project(dbt_res, dbt_dir)
-    stg_sql = (dbt_dir / "staging" / "stg_sales_us__orders_table.sql").read_text(encoding="utf-8")
-    assert "`Order #` as order" in stg_sql
+    stg_sql = (dbt_dir / "models" / "staging" / "stg_sales_us__orders_table.sql").read_text(encoding="utf-8")
+    assert "{{ adapter.quote('Order #') }} as {{ adapter.quote('order') }}" in stg_sql
 
     # 5. Harmonize: non-glossary case-insensitive PKs, Snowflake GEOGRAPHY -> ST_ASWKT, CREATE SCHEMA IF NOT EXISTS, plant label escaping
     p1 = _snap([
