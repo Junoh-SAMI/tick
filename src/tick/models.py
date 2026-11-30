@@ -301,6 +301,7 @@ class TableInfo(BaseModel):
     comment: str | None = None
     row_count: int | None = None
     row_count_exact: bool = False
+    fully_profiled: bool = False  # True only when the profiler read every row of the table
     size_bytes: int | None = None
     skipped_profiling_reason: str | None = None
     columns: list[ColumnInfo] = Field(default_factory=list)

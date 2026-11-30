@@ -374,6 +374,7 @@ def _profile_single_table(
         sample_n < effective_sample
         or (tbl.row_count_exact and tbl.row_count is not None and sample_n >= tbl.row_count)
     )
+    tbl.fully_profiled = table_fully_fetched
 
     for col_idx, col in enumerate(tbl.columns):
         raw_vals = [r[col_idx] for r in rows]
