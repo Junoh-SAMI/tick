@@ -600,6 +600,120 @@ def demo(
 
 
 @app.command()
+def mcp(
+    snapshot: list[str] = typer.Option(
+        [],
+        "--snapshot",
+        "-s",
+        help="Preload a tick snapshot.json file (repeatable; supports optional `alias=path.json`).",
+    ),
+    target: list[str] = typer.Option(
+        [],
+        "--target",
+        "-t",
+        help="Pre-discover a DB URL, local DB, or file-lake path at startup (repeatable; supports `alias=target`).",
+    ),
+    profile: ProfileMode = typer.Option(
+        "fast", "--profile", "-p", help="Profiling depth for `--target` startup discovery: none | fast | full."
+    ),
+    sample_size: int = typer.Option(2000, "--sample-size", min=1, help="Max rows sampled per table for `--target`."),
+    workers: int = typer.Option(2, "--workers", "-w", min=1, max=8, help="Parallel worker threads for `--target`."),
+    allow_live_discovery: Optional[bool] = typer.Option(
+        None,
+        "--allow-live-discovery/--no-live-discovery",
+        help="Allow AI agents to call discover_source / load_snapshot on demand (default: off when --snapshot/--target is given, on otherwise).",
+    ),
+    allow_raw_pii: bool = typer.Option(
+        False,
+        "--allow-raw-pii",
+        help="Allow unredacted PII/ITAR/commercial sample values in MCP responses (redacted by default).",
+    ),
+    print_config: bool = typer.Option(
+        False,
+        "--print-config",
+        help="Print a ready-to-paste `mcpServers` JSON snippet for Claude Desktop / Cursor / Antigravity and exit.",
+    ),
+) -> None:
+    """Start the Model Context Protocol (MCP) stdio server for AI coding and analytics agents."""
+    import json
+    import sys
+
+    from tick.mcp_server import (
+        TickMcpServer,
+        build_mcp_client_config,
+        derive_source_name,
+        parse_named_arg,
+        sanitize_error_text,
+    )
+
+    if print_config:
+        cfg_json = build_mcp_client_config(
+            snapshots=snapshot,
+            targets=target,
+            allow_live_discovery=allow_live_discovery,
+            allow_raw_pii=allow_raw_pii,
+        )
+        typer.echo(json.dumps(cfg_json, indent=2))
+        return
+
+    err_console = Console(stderr=True)
+    live_enabled = (
+        allow_live_discovery
+        if allow_live_discovery is not None
+        else (not snapshot and not target)
+    )
+    server = TickMcpServer(
+        allow_live_discovery=live_enabled,
+        allow_raw_pii=allow_raw_pii,
+    )
+
+    for snap_spec in snapshot:
+        alias, raw_path = parse_named_arg(snap_spec)
+        p = Path(raw_path)
+        if not p.is_file():
+            err_console.print(f"[bold red]Snapshot file not found:[/bold red] {escape(raw_path)}")
+            raise typer.Exit(code=2)
+        try:
+            src_name, _ = server.register_snapshot_file(p, name=alias)
+            print(f"[tick-mcp] loaded snapshot '{src_name}' from {p}", file=sys.stderr, flush=True)
+        except Exception as exc:
+            err_console.print(f"[bold red]Failed to load snapshot {escape(raw_path)}:[/bold red] {escape(str(exc))}")
+            raise typer.Exit(code=1)
+
+    for tgt_spec in target:
+        alias, raw_target = parse_named_arg(tgt_spec)
+        try:
+            cfg = DiscoveryConfig(
+                profile_mode=profile,
+                sample_size=sample_size,
+                workers=workers,
+                read_uncommitted=True,
+                query_timeout_seconds=30,
+                skip_empty_tables=True,
+                redact_pii=not allow_raw_pii,
+            )
+            res = discover_database(raw_target, config=cfg)
+            src_name = alias or derive_source_name(res, set(server.sources.keys()))
+            server.register_result(src_name, res)
+            print(
+                f"[tick-mcp] discovered target '{src_name}' ({res.overview.table_count} tables, {res.overview.view_count} views)",
+                file=sys.stderr,
+                flush=True,
+            )
+        except DriverMissingError as exc:
+            err_console.print(f"[bold red]Driver error:[/bold red] {escape(sanitize_error_text(exc, raw_target))}")
+            raise typer.Exit(code=2)
+        except Exception as exc:
+            err_console.print(f"[bold red]Discovery failed:[/bold red] {escape(sanitize_error_text(exc, raw_target))}")
+            raise typer.Exit(code=1)
+
+    try:
+        server.serve_stdio()
+    except KeyboardInterrupt:
+        return
+
+
+@app.command()
 def drivers() -> None:
     """List supported database dialects and check which Python drivers are installed."""
     table = Table(title="Supported Database Dialects & Drivers", box=box.ROUNDED)

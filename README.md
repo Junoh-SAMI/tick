@@ -145,6 +145,26 @@ tick diff ./ohio-discovery/snapshot.json ./munich-discovery/snapshot.json \
 # 7. Discover a multi-format Data Lake / SFTP file landing zone (Parquet, CSV, JSONL, Hive partitions)
 tick demo ./lake_drop --domain files
 tick discover ./lake_drop --out-dir ./lake-discovery
+
+# 8. Start the zero-dependency MCP server for AI coding & analytics agents (Claude Desktop, Cursor, Antigravity)
+tick mcp --snapshot ohio=./ohio-discovery/snapshot.json --snapshot munich=./munich-discovery/snapshot.json
+tick mcp --snapshot ohio=./ohio-discovery/snapshot.json --print-config
+```
+
+---
+
+## MCP Server (`tick mcp`)
+
+`tick` ships with a built-in, zero-extra-dependency **Model Context Protocol (MCP)** stdio server so AI coding and analytics agents can inspect discovered schemas, lineage, verified join paths, PII/governance rules, diffs, multi-plant harmonization, and generated Databricks/Snowflake/dbt code—without unrestricted raw database access.
+
+* **Security-first defaults:** PII, ITAR/IP, and commercial-sensitive sample/top/min/max values are automatically redacted (even for unredacted snapshots) unless `--allow-raw-pii` is passed; `plant_isolation_key` values stay visible for filtering. When `--snapshot` or `--target` is passed, live discovery is locked off by default (`--allow-live-discovery` to opt in).
+* **Tools (11 read-only + 2 opt-in live):** `list_sources`, `get_overview`, `list_tables`, `describe_table`, `search_columns`, `get_relationships` (with shortest BFS join-path finder), `get_lineage`, `get_governance_report`, `generate_code` (21 Databricks/Snowflake/dbt/Contract/Semantic/Markdown artifacts), `diff_sources`, `harmonize_sources`, plus `load_snapshot` and `discover_source`.
+* **Resources & Prompts:** `tick://sources`, `tick://sources/<name>/{overview,report.md,governance,lineage}`, `tick://sources/{source}/tables/{table}`, plus guided prompts (`migration_plan`, `sql_query_assistant`, `governance_audit`, `multi_plant_harmonization`).
+
+Generate a ready-to-paste client configuration snippet with:
+
+```bash
+tick mcp --snapshot ./ohio-discovery/snapshot.json --print-config
 ```
 
 ---
