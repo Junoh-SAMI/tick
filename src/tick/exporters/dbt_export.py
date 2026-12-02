@@ -67,6 +67,20 @@ def _quote_dbt_ident(val: str, dialect: str) -> str:
     return f'"{val.replace(chr(34), chr(34) * 2)}"'
 
 
+def _target_aware_quoted_ident(val: str) -> str:
+    """Quote an identifier in a YAML property (e.g. loaded_at_field) for whichever dbt target runs it.
+
+    Properties are rendered without `adapter`, so pick backticks vs double quotes from `target.type`.
+    """
+    backtick = _quote_dbt_ident(val, "databricks")
+    double = _quote_dbt_ident(val, "snowflake")
+    backtick_targets = ", ".join(f"'{d}'" for d in sorted(_BACKTICK_DIALECTS))
+    return (
+        f"{{% if target.type in [{backtick_targets}] %}}{backtick}"
+        f"{{% else %}}{double}{{% endif %}}"
+    )
+
+
 def _dbt_col_ref(alias: str) -> str:
     """Reference an identifier safely across all dbt adapters using adapter.quote() when needed."""
     if _needs_quoting(alias):
@@ -170,6 +184,11 @@ def _is_itar_or_ip(col: ColumnInfo) -> bool:
 
 
 def _is_unique_single_key(tbl: TableInfo, col_name: str) -> bool:
+    """True only when uniqueness is enforced by the database (PK, unique column or unique index).
+
+    Sample-based primary_key_candidates are deliberately NOT trusted here: a join onto a key that was
+    merely unique in the profiling sample can fan out fact rows in the Gold mart.
+    """
     col_low = col_name.lower()
     if len(tbl.primary_key) == 1 and tbl.primary_key[0].lower() == col_low:
         return True
@@ -177,14 +196,15 @@ def _is_unique_single_key(tbl: TableInfo, col_name: str) -> bool:
         return True
     if any(idx.unique and len(idx.columns) == 1 and idx.columns[0].lower() == col_low for idx in tbl.indexes):
         return True
-    if (
-        not tbl.primary_key
-        and tbl.recommendations
-        and tbl.recommendations.primary_key_candidates
-        and tbl.recommendations.primary_key_candidates[0].lower() == col_low
-    ):
-        return True
     return False
+
+
+def _relationship_test_args(to: str, field: str, rel: RelationshipInfo) -> dict[str, Any]:
+    """dbt `relationships` test args; inferred (non-declared) FKs warn instead of failing the build."""
+    args: dict[str, Any] = {"to": to, "field": field}
+    if rel.kind != "explicit_fk":
+        args["config"] = {"severity": "warn"}
+    return args
 
 
 def _is_unique_column_set(tbl: TableInfo, col_names: list[str]) -> bool:
@@ -388,6 +408,18 @@ def render_dbt_macros_sql() -> str:
   {%- endif -%}
 {%- endmacro %}
 
+{% macro tick_try_int(expr) -%}
+  {#- Integer value of a string column when it is all digits (e.g. OPC quality code '64'), else NULL -#}
+  {%- set s = 'TRIM(' ~ tick_as_string(expr) ~ ')' -%}
+  {%- if target.type == 'snowflake' -%}
+    TRY_TO_NUMBER({{ s }})
+  {%- elif target.type in ['databricks', 'spark', 'duckdb'] -%}
+    TRY_CAST({{ s }} AS BIGINT)
+  {%- else -%}
+    CASE WHEN {{ s }} ~ '^[0-9]+$' THEN CAST({{ s }} AS BIGINT) END
+  {%- endif -%}
+{%- endmacro %}
+
 {% macro tick_int_str(expr, is_decimal=false) -%}
   {%- if is_decimal -%}
     {%- if target.type == 'snowflake' -%}
@@ -411,7 +443,7 @@ def render_dbt_macros_sql() -> str:
   {%- if target.type == 'snowflake' -%}
     TRY_TO_DATE({{ s }}, 'YYYYMMDD')
   {%- elif target.type in ['databricks', 'spark'] -%}
-    TRY_TO_DATE({{ s }}, 'yyyyMMdd')
+    CAST(TRY_TO_TIMESTAMP({{ s }}, 'yyyyMMdd') AS DATE)
   {%- elif target.type == 'duckdb' -%}
     CAST(TRY_STRPTIME({{ s }}, '%Y%m%d') AS DATE)
   {%- else -%}
@@ -619,8 +651,10 @@ def render_dbt_sources_yaml(
     source_prefix: str | None = None,
     target_dialect: str = "auto",
 ) -> str:
-    """Render a dbt version 2 sources.yml with freshness, metadata, and data tests."""
-    dialect = _resolve_target_dialect(result, target_dialect)
+    """Render a dbt version 2 sources.yml with freshness, metadata, and data tests.
+
+    target_dialect is accepted for API compatibility; identifier quoting is resolved at dbt run time.
+    """
     rel_by_source_col: dict[tuple[str, str], RelationshipInfo] = {}
     for rel in sorted(
         result.relationships,
@@ -673,7 +707,7 @@ def render_dbt_sources_yaml(
                     wm_col_ref = (
                         temporal_wm.column
                         if not _needs_quoting(temporal_wm.column)
-                        else _quote_dbt_ident(temporal_wm.column, dialect)
+                        else _target_aware_quoted_ident(temporal_wm.column)
                     )
                     loaded_field = (
                         f"cast({wm_col_ref} as timestamp)"
@@ -714,10 +748,11 @@ def render_dbt_sources_yaml(
                     )
                     tests.append(
                         {
-                            "relationships": {
-                                "to": f"source('{_jinja_str(tgt_source_name)}', '{_jinja_str(tgt_obj.name)}')",
-                                "field": rel_field,
-                            }
+                            "relationships": _relationship_test_args(
+                                f"source('{_jinja_str(tgt_source_name)}', '{_jinja_str(tgt_obj.name)}')",
+                                rel_field,
+                                rel,
+                            )
                         }
                     )
 
@@ -899,18 +934,27 @@ def _compute_silver_derived_legacy_cols(
     return derived
 
 
-def _choose_silver_watermark(tbl: TableInfo, col_map: dict[str, str]) -> tuple[str, ColumnInfo, str] | None:
-    """Return (staged_alias, col_obj, kind) for the best incremental watermark column."""
+def _choose_silver_watermark(
+    tbl: TableInfo,
+    col_map: dict[str, str],
+    allow_date: bool = True,
+) -> tuple[str, ColumnInfo, str] | None:
+    """Return (staged_alias, col_obj, kind) for the best incremental watermark column.
+
+    allow_date=False is used for append models: their strict `>` filter on a DATE watermark would
+    permanently skip rows that arrive later on the same day as the last run.
+    """
+    allowed_types = {"timestamp", "date", "integer"} if allow_date else {"timestamp", "integer"}
     if tbl.telemetry_profile:
         ts_obj = _find_col_ci(tbl, tbl.telemetry_profile.timestamp_column)
         ts_alias = _resolve_col_ci(col_map, tbl.telemetry_profile.timestamp_column)
-        if ts_obj and ts_alias:
+        if ts_obj and ts_alias and (allow_date or ts_obj.canonical_type != "date"):
             return ts_alias, ts_obj, "event_timestamp"
     if tbl.recommendations and tbl.recommendations.watermark_candidates:
         for wm in tbl.recommendations.watermark_candidates:
             cobj = _find_col_ci(tbl, wm.column)
             calias = _resolve_col_ci(col_map, wm.column)
-            if cobj and calias and cobj.canonical_type in {"timestamp", "date", "integer"}:
+            if cobj and calias and cobj.canonical_type in allowed_types:
                 return calias, cobj, wm.kind
     return None
 
@@ -930,8 +974,13 @@ def _render_silver_sql(
     wm_pick = _choose_silver_watermark(tbl, col_map)
 
     can_incremental_merge = strategy == "incremental_merge" and bool(pk_aliases) and wm_pick is not None
+    if not can_incremental_merge:
+        # Append uses a strict `>` filter, which is only lossless on timestamp / monotonic integer watermarks
+        wm_pick = _choose_silver_watermark(tbl, col_map, allow_date=False)
     can_incremental_append = (
-        (strategy == "incremental_append" or tbl.telemetry_profile is not None) and wm_pick is not None
+        not can_incremental_merge
+        and (strategy == "incremental_append" or tbl.telemetry_profile is not None)
+        and wm_pick is not None
     )
     is_incremental = can_incremental_merge or can_incremental_append
 
@@ -975,10 +1024,10 @@ def _render_silver_sql(
             else:
                 pk_list = ", ".join(_dbt_config_col_literal(p) for p in pk_aliases)
                 cfg_items.append(f"unique_key=[{pk_list}]")
-            if target_dialect in {"databricks", "snowflake"}:
-                cfg_items.append("incremental_strategy='merge'")
-            else:
-                cfg_items.append("incremental_strategy='delete+insert'")
+            # Resolved at dbt run time so one project works on every target in profiles.yml.example
+            cfg_items.append(
+                "incremental_strategy=('merge' if target.type in ['databricks', 'snowflake'] else 'delete+insert')"
+            )
         else:
             cfg_items.append("incremental_strategy='append'")
         cfg_items.append("on_schema_change='append_new_columns'")
@@ -1062,10 +1111,18 @@ def _render_silver_sql(
             q_ref = _dbt_col_ref(q_alias)
             if q_obj.canonical_type in {"integer", "decimal", "float"}:
                 where_clauses.append(f"{q_ref} >= {{{{ var('tick_opc_good_threshold', 192) }}}}")
+            elif q_obj.canonical_type == "boolean":
+                where_clauses.append(f"{q_ref} = true")
             else:
+                # Mirror manufacturing.py bad-quality detection: bad words, 'false', and numeric OPC codes < 192
                 q_arg = _dbt_macro_col_arg(q_alias)
                 where_clauses.append(
-                    f"upper({{{{ tick_as_string({q_arg}) }}}}) not in ('BAD', 'UNCERTAIN', '0', 'FAULT', 'ERROR')"
+                    f"upper(trim({{{{ tick_as_string({q_arg}) }}}})) "
+                    "not in ('BAD', 'UNCERTAIN', '0', 'FAULT', 'ERROR', 'FALSE')"
+                )
+                where_clauses.append(
+                    f"coalesce({{{{ tick_try_int({q_arg}) }}}}, {{{{ var('tick_opc_good_threshold', 192) }}}}) "
+                    f">= {{{{ var('tick_opc_good_threshold', 192) }}}}"
                 )
 
     lines.append("transformed as (")
@@ -1162,7 +1219,8 @@ def render_dbt_silver_models_yml(
                 ]
 
         # Only emit accepted_values when the full table was profiled (never on sampled subsets!)
-        fully_profiled = tbl.row_count is None or tbl.row_count <= result.config.sample_size
+        # Set by the profiler only when every row was read (no TABLESAMPLE, no sample-size / fast-mode cap)
+        fully_profiled = tbl.fully_profiled
 
         col_entries: list[dict[str, Any]] = []
         for col in tbl.columns:
@@ -1191,10 +1249,9 @@ def render_dbt_silver_models_yml(
                     rel_field = _dbt_col_ref(tgt_col_alias)
                     tests.append(
                         {
-                            "relationships": {
-                                "to": f"ref('{_jinja_str(tgt_slv)}')",
-                                "field": rel_field,
-                            }
+                            "relationships": _relationship_test_args(
+                                f"ref('{_jinja_str(tgt_slv)}')", rel_field, rel
+                            )
                         }
                     )
 
@@ -1499,7 +1556,10 @@ def _render_gold_fact_mart_sql(
         emitted_cols.append(alias)
         seen_out.add(alias)
 
-    for d_name, _, _ in _compute_silver_derived_legacy_cols(tbl, src_cmap):
+    for d_name, _, src_col in _compute_silver_derived_legacy_cols(tbl, src_cmap):
+        # A parsed date derived from a PII/ITAR column (e.g. birth_dt -> birth_dt_parsed) is just as sensitive
+        if (_is_direct_pii(src_col) or _is_itar_or_ip(src_col)) and not src_col.is_primary_key:
+            continue
         if d_name not in seen_out:
             select_lines.append(f"    f.{_dbt_col_ref(d_name)}")
             emitted_cols.append(d_name)

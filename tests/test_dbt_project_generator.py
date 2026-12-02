@@ -219,7 +219,7 @@ def test_manufacturing_full_dbt_project_and_live_duckdb_execution(tmp_path):
     # 2. Verify Silver incremental merge, legacy dates, OT quality filter, and reserved word quoting
     wo_slv = (dbt_root / "models" / "silver" / "slv_work_orders.sql").read_text(encoding="utf-8")
     assert "materialized='incremental'" in wo_slv
-    assert "incremental_strategy='merge'" in wo_slv
+    assert "incremental_strategy=('merge' if target.type in ['databricks', 'snowflake'] else 'delete+insert')" in wo_slv
     assert "is_incremental()" in wo_slv
     assert "row_number() over (" in wo_slv
     assert "adapter.quote('order')" in wo_slv  # "Order #" -> reserved word `order` quoted safely!
@@ -706,7 +706,7 @@ def test_round10_dbt_review_fixes_multi_dialect_quoting_macros_and_edge_cases(tm
     dbt_duck = tmp_path / "dbt_duck"
     export_dbt_project(res, dbt_duck, target_dialect="duckdb")
     duck_slv = (dbt_duck / "models" / "silver" / "slv_orders_reserved.sql").read_text(encoding="utf-8")
-    assert "incremental_strategy='delete+insert'" in duck_slv
+    assert "else 'delete+insert')" in duck_slv
     assert "cluster_by" not in duck_slv and "liquid_clustered_by" not in duck_slv
 
     # C. Macro SQL checks across Snowflake/Databricks/DuckDB/Postgres
